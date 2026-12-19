@@ -14,9 +14,22 @@
   document.querySelector("[data-site=author]").textContent = SITE.author;
 
   // ---- 篩選狀態 ----
-  var state = { status: "全部", category: "全部", price: "全部", tags: [] };
+  // time：any 不限、now 現在有開、pick 自選時間（用 pickDay、pickMin）
+  var state = { status: "全部", time: "any", pickDay: 0, pickMin: 0, category: "全部", price: "全部", tags: [] };
+
+  // 目前用哪個時間判斷有沒有開：自選時間，或台灣現在的時間
+  function whenMin() {
+    return state.time === "pick" ? state.pickDay * F.DAY + state.pickMin : F.taipeiNow();
+  }
+
+  function whenText() {
+    return state.time === "pick" ? F.shortDate(F.dateNumber(whenMin())) + F.toTime(state.pickMin) : "現在";
+  }
+
+  function openLine(s) { return F.openLine(s, whenMin(), state.time !== "pick"); }
 
   function matches(s) {
+    if (state.time !== "any" && !F.openAt(s, whenMin()).open) return false;
     if (state.status !== "全部" && s.status !== state.status) return false;
     if (state.category !== "全部" && s.category !== state.category) return false;
     if (state.price !== "全部" && s.price !== state.price) return false;
@@ -66,7 +79,14 @@
       if (tagCount[t]) tags += chip("tag", t, "#" + t, state.tags.indexOf(t) !== -1);
     });
 
+    var times = chip("time", "any", "不限", state.time === "any") +
+      chip("time", "now", "現在有開", state.time === "now") +
+      chip("time", "pick", "自選時間", state.time === "pick");
+
     document.getElementById("filter-status").innerHTML = statuses;
+    document.getElementById("filter-time").innerHTML = times;
+    document.getElementById("filter-when").hidden = state.time !== "pick";
+    document.getElementById("filter-time-note").hidden = state.time === "any";
     document.getElementById("filter-category").innerHTML = cats;
     document.getElementById("filter-price").innerHTML = prices;
     document.getElementById("filter-tags").innerHTML = tags || '<span class="muted">（還沒有標籤）</span>';
@@ -80,11 +100,41 @@
       var i = state.tags.indexOf(value);
       if (i === -1) state.tags.push(value); else state.tags.splice(i, 1);
     } else {
+      if (group === "time" && value === "pick" && state.time !== "pick") startPicking();
       state[group] = value;
     }
     renderFilters();
     renderCards();
+    // 按鈕重畫後把焦點放回同一顆，用鍵盤操作才不會跳掉
+    document.querySelectorAll(".filters .chip").forEach(function (el) {
+      if (el.dataset.group === group && el.dataset.value === value) el.focus({ preventScroll: true });
+    });
   });
+
+  // ---- 自選時間 ----
+  var daySelect = document.getElementById("when-day"), timeInput = document.getElementById("when-time");
+  daySelect.innerHTML = F.DAYS.map(function (d, i) { return '<option value="' + i + '">週' + d + "</option>"; }).join("");
+
+  // 第一次按「自選時間」時，從現在的時間開始調
+  function startPicking() {
+    if (!timeInput.value) {
+      var now = F.taipeiNow();
+      state.pickDay = Math.floor(now / F.DAY);
+      state.pickMin = now % F.DAY;
+    }
+    daySelect.value = String(state.pickDay);
+    timeInput.value = F.toTime(state.pickMin);
+  }
+
+  function changeWhen() {
+    var min = F.toMin(timeInput.value);
+    if (isNaN(min)) { timeInput.value = F.toTime(state.pickMin); return; }
+    state.pickDay = Number(daySelect.value);
+    state.pickMin = min;
+    renderCards();
+  }
+  daySelect.addEventListener("change", changeWhen);
+  timeInput.addEventListener("change", changeWhen);
 
   // ---- 卡片 ----
   function card(s) {
@@ -99,12 +149,14 @@
             '<span class="cat-label">' + F.sticker(s.category) + F.esc(s.category) + "</span>" +
             F.priceStamp(s.price) +
           "</div>" +
-          '<h3 class="card__name"><a href="shops/' + s.slug + '.html">' + F.esc(s.name) + "</a></h3>" +
+          '<h3 class="card__name" id="name-' + s.slug + '"><a href="shops/' + s.slug + '.html">' + F.esc(s.name) + "</a></h3>" +
+          '<p class="card__open" data-open="' + s.slug + '">' + openLine(s) + "</p>" +
           '<p class="card__line">「' + F.esc(s.oneLiner) + "」</p>" +
           '<ul class="must">' + s.must.map(function (m) { return "<li>" + F.esc(m) + "</li>"; }).join("") + "</ul>" +
           '<p class="card__addr">📍 ' + F.esc(s.address) + "</p>" +
           '<p class="tags">' + (s.tags || []).map(function (t) { return "#" + F.esc(t); }).join(" ") + "</p>" +
           '<div class="card__actions">' +
+            '<button type="button" class="btn btn--route" data-route-add="' + s.slug + '" aria-describedby="name-' + s.slug + '" aria-pressed="false">＋ 加入路線</button>' +
             '<button type="button" class="btn" data-locate="' + s.slug + '">在地圖上看</button>' +
             '<a class="btn btn--ink" href="shops/' + s.slug + '.html">' + (s.status === "吃過" ? "看心得 →" : "看詳情 →") + "</a>" +
           "</div>" +
@@ -112,18 +164,46 @@
       "</article>";
   }
 
+  var shown = "";   // 目前列出哪些店，用來判斷時間過了要不要重畫
+
   function renderCards() {
     var list = SHOPS.filter(matches);
     var grid = document.getElementById("cards");
+    shown = list.map(function (s) { return s.slug; }).join();
     grid.innerHTML = list.length
       ? list.map(card).join("")
-      : '<p class="empty">沒有符合條件的店，換個條件試試看。</p>';
-    document.getElementById("result-count").textContent = "共 " + list.length + " 家";
+      : '<p class="empty">' + (state.time === "any"
+          ? "沒有符合條件的店，換個條件試試看。"
+          : F.esc(whenText()) + " 沒有符合條件又開著的店，換個時間或放寬條件試試看。") + "</p>";
+    document.getElementById("result-count").textContent =
+      "共 " + list.length + " 家" + (state.time === "any" ? "" : "（" + whenText() + (state.time === "pick" ? " " : "") + "有開）");
+    syncMarkers();
+    route.syncButtons();
+  }
+
+  // 地圖只留下列出來的店，加上路線裡的店
+  function syncMarkers() {
+    var slugs = shown.split(",");
     Object.keys(markers).forEach(function (slug) {
-      var visible = list.some(function (s) { return s.slug === slug; });
-      if (visible) markers[slug].addTo(map); else markers[slug].remove();
+      if (slugs.indexOf(slug) !== -1 || route.has(slug)) markers[slug].addTo(map); else markers[slug].remove();
     });
   }
+
+  // 時間一直在走：更新「現在有開」的字，有店剛開門或打烊才重畫卡片
+  function tick() {
+    if (state.time === "pick") return;
+    if (state.time === "now" && SHOPS.filter(matches).map(function (s) { return s.slug; }).join() !== shown) {
+      renderCards();
+      return;
+    }
+    document.querySelectorAll("[data-open]").forEach(function (el) {
+      var s = SHOPS.filter(function (x) { return x.slug === el.dataset.open; })[0];
+      var html = openLine(s);
+      if (el.innerHTML !== html) el.innerHTML = html;
+    });
+  }
+  setInterval(tick, 30000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
 
   // ---- 地圖 ----
   var map = window.L.map("map", { scrollWheelZoom: false }).setView(SITE.center, SITE.zoom);
@@ -143,7 +223,28 @@
   if (points.length > 1) map.fitBounds(points, { padding: [40, 40] });
   else if (points.length === 1) map.setView(points[0], 16);
 
+  // ---- 一日路線 ----
+  var route = window.FoodRoute.createPanel({
+    shops: SHOPS.filter(function (s) { return markers[s.slug]; }),
+    map: map,
+    markers: markers,
+    getWhen: function () {
+      if (state.time === "any") return null;
+      var t = whenMin();
+      return { day: Math.floor(t / F.DAY), start: t % F.DAY };
+    },
+    onChange: function () { syncMarkers(); }
+  });
+
   document.getElementById("cards").addEventListener("click", function (e) {
+    var add = e.target.closest("[data-route-add]");
+    if (add) {
+      // 路線區塊在上面，加店後會變高，把捲動位置補回來，按鈕才不會跑掉
+      var before = add.getBoundingClientRect().top;
+      route.toggle(add.dataset.routeAdd);
+      window.scrollBy(0, add.getBoundingClientRect().top - before);
+      return;
+    }
     var btn = e.target.closest("[data-locate]");
     if (!btn) return;
     var m = markers[btn.dataset.locate];
@@ -155,4 +256,5 @@
 
   renderFilters();
   renderCards();
+  route.render();
 })();

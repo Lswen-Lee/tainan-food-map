@@ -21,11 +21,36 @@
 
   <main class="wrap">
     <section class="filters" aria-label="篩選店家">
-      <div class="filter-row"><span class="filter-row__label">狀態</span><span id="filter-status" class="filter-row"></span></div>
-      <div class="filter-row"><span class="filter-row__label">吃什麼</span><span id="filter-category" class="filter-row"></span></div>
-      <div class="filter-row"><span class="filter-row__label">預算</span><span id="filter-price" class="filter-row"></span></div>
-      <div class="filter-row"><span class="filter-row__label">特色</span><span id="filter-tags" class="filter-row"></span></div>
+      <div class="filter-row"><span class="filter-row__label">狀態</span><span id="filter-status" class="filter-row" role="group" aria-label="狀態"></span></div>
+      <div class="filter-row">
+        <span class="filter-row__label">時間</span><span id="filter-time" class="filter-row" role="group" aria-label="時間"></span>
+        <span id="filter-when" class="filter-row" hidden>
+          <select id="when-day" class="field" aria-label="星期" autocomplete="off"></select>
+          <input id="when-time" class="field" type="time" aria-label="幾點" autocomplete="off">
+        </span>
+        <small id="filter-time-note" hidden>依平常的營業時間判斷，國定假日和臨時公休請看店家公告</small>
+      </div>
+      <div class="filter-row"><span class="filter-row__label">吃什麼</span><span id="filter-category" class="filter-row" role="group" aria-label="吃什麼"></span></div>
+      <div class="filter-row"><span class="filter-row__label">預算</span><span id="filter-price" class="filter-row" role="group" aria-label="預算"></span></div>
+      <div class="filter-row"><span class="filter-row__label">特色</span><span id="filter-tags" class="filter-row" role="group" aria-label="特色"></span></div>
       <div class="result-count" id="result-count" aria-live="polite"></div>
+    </section>
+
+    <section class="route" id="route" aria-labelledby="route-title">
+      <div class="route__head">
+        <h2 id="route-title" tabindex="-1">一日路線</h2>
+        <span class="muted" id="route-count"></span>
+        <button type="button" class="btn" id="route-clear" hidden>清空</button>
+      </div>
+      <div class="filter-row" id="route-options" hidden>
+        <button type="button" class="chip" data-route-mode="walk" aria-pressed="true">一路吃過去</button>
+        <button type="button" class="chip" data-route-mode="meals" aria-pressed="false">分早中晚吃</button>
+        <label>哪一天 <select id="route-day" class="field" autocomplete="off"></select></label>
+        <label id="route-start-field">出發 <input id="route-start" class="field" type="time" autocomplete="off"></label>
+        <label id="route-stay-field">每家停留 <select id="route-stay" class="field" autocomplete="off"></select></label>
+      </div>
+      <ol class="route__list" id="route-list"></ol>
+      <p class="route__sum" id="route-sum" aria-live="polite"></p>
     </section>
 
     <div class="layout">
@@ -33,6 +58,8 @@
       <aside class="map-wrap" aria-label="店家地圖"><div id="map"></div></aside>
     </div>
   </main>
+
+  <button type="button" class="btn btn--ink route-bar" id="route-bar" hidden></button>
 
   <footer class="footer">
     <span data-site="author"></span> 的美食口袋名單 · 「想吃」的店家資訊來自網路查證，營業時間與價格請以店家公告為準 · 規則見 <a href="https://github.com/Lswen-Lee/tainan-food-map/blob/main/CLAUDE.md">CLAUDE.md</a>
@@ -42,6 +69,7 @@
   <script src="data/site.js"></script>
   <script src="data/shops.js"></script>
   <script src="assets/js/common.js"></script>
+  <script src="assets/js/route.js"></script>
   <script src="assets/js/main.js"></script>
 </body>
 </html>

@@ -27,10 +27,21 @@
     : F.sticker(shop.category, "huge"));
   fill("info",
     "<tr><th>地址</th><td>" + F.esc(shop.address) + "</td></tr>" +
-    "<tr><th>營業時間</th><td>" + F.esc(shop.hours) + "</td></tr>" +
+    "<tr><th>營業時間</th><td>" + F.esc(F.hoursText(shop)) + "<br><span data-open-now></span></td></tr>" +
     "<tr><th>必點</th><td>" + shop.must.map(F.esc).join("、") + "</td></tr>" +
     "<tr><th>標籤</th><td class=\"tags\">" + ((shop.tags || []).map(function (t) { return "#" + F.esc(t); }).join(" ") || "—") + "</td></tr>" +
     "<tr><th>狀態</th><td>" + (shop.status === "吃過" ? "吃過（" + F.esc(shop.visited) + "）" : "想吃，還沒去") + "</td></tr>");
+
+  // 頁面開著不關時，「現在有開」也要跟著更新
+  function refreshOpen() {
+    document.querySelector("[data-open-now]").innerHTML = F.openLine(shop, F.taipeiNow(), true);
+  }
+  refreshOpen();
+  setInterval(refreshOpen, 30000);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshOpen(); });
+
+  // 從首頁帶過來的路線，按「← 回地圖」時帶回去
+  if (location.hash.indexOf("#route=") === 0) document.querySelector(".topnav a").hash = location.hash;
 
   // 資料來源（有 sources 才顯示）
   var sourcesBox = document.querySelector('[data-auto="sources"]');
@@ -38,7 +49,8 @@
     if (shop.sources && shop.sources.length) {
       sourcesBox.innerHTML = "<h2>資料來源</h2>" +
         '<p class="muted">以下資訊於 ' + F.esc(shop.checked || "（未註明）") +
-        " 上網查證整理，營業時間與價格可能變動，請以店家公告為準。</p>" +
+        " 上網查證整理" + (shop.open.checked ? "，營業時間在 " + F.esc(shop.open.checked) + " 再次查證" : "") +
+        "。營業時間與價格可能變動，請以店家公告為準。</p>" +
         '<ol class="sources">' + shop.sources.map(function (u) {
           var host = u;
           try { host = new URL(u).hostname.replace(/^www\./, ""); } catch (e) {}

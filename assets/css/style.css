@@ -93,6 +93,26 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
 .chip[aria-pressed="true"] { background: var(--mustard); box-shadow: 2px 2px 0 var(--ink); }
 .chip:focus-visible, .btn:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
 .result-count { font-family: var(--font-sans); font-size: 14px; color: var(--ink-soft); }
+/* 下拉選單與時間欄位 */
+.field {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  min-height: 40px;
+  padding: 4px 10px;
+  border: var(--line);
+  border-radius: var(--radius);
+  background: var(--paper);
+  color: var(--ink);
+}
+.field:focus-visible { outline: 3px solid var(--red); outline-offset: 2px; }
+[hidden] { display: none !important; }
+/* 營業狀態：點的顏色代表有開、快打烊、沒開 */
+.open-line { display: block; font-family: var(--font-sans); font-size: 14px; line-height: 1.5; }
+.open-line::before { content: "●"; margin-right: 6px; color: var(--ink-soft); }
+.open-line--yes::before { color: var(--green); }
+.open-line--soon::before { color: var(--mustard); }
+.open-line--no { color: var(--ink-soft); }
+.open-line small { display: block; padding-left: 20px; font-size: 13px; }
 
 /* ===== 4. 版面：卡片＋地圖 ===== */
 .layout { display: grid; gap: 24px; grid-template-columns: 1fr; }
@@ -156,6 +176,7 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
 .card__meta { display: flex; align-items: center; justify-content: space-between; }
 .card__name { font-size: 24px; }
 .card__name a { text-decoration: none; }
+.card__open { margin: 0; }
 .card__line { margin: 0; color: var(--ink-soft); }
 .card__addr { margin: 0; font-family: var(--font-sans); font-size: 13px; color: var(--ink-soft); }
 .card__actions { display: flex; gap: 8px; margin-top: auto; padding-top: 6px; flex-wrap: wrap; }
@@ -232,6 +253,8 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
   cursor: pointer;
 }
 .btn:hover { background: var(--mustard); color: var(--ink); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; background: var(--paper); }
+.btn--route[aria-pressed="true"] { background: var(--mustard); box-shadow: 2px 2px 0 var(--ink); }
 .btn--ink { background: var(--ink); color: var(--paper); }
 .btn--ink:hover { background: var(--red); color: var(--paper); }
 
@@ -251,6 +274,24 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
   line-height: 1;
 }
 .pin__face > span { transform: rotate(45deg); }
+.pin__no {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--red);
+  color: var(--paper);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+}
+/* 排好路線時，其他店的圖釘變淡 */
+.has-route .pin:not(.pin--stop) { opacity: 0.4; }
+.route-line { stroke: var(--red); stroke-width: 4; stroke-opacity: 1; stroke-dasharray: 2 9; }
 .leaflet-popup-content { font-family: var(--font-hand); font-size: 15px; }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--paper); color: var(--ink); }
 
@@ -277,7 +318,7 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
   border-left: 4px solid var(--mustard);
 }
 .section { margin: 28px 0; }
-.section h2 {
+.section h2, .route h2 {
   font-size: 24px;
   display: inline-block;
   margin-bottom: 10px;
@@ -294,13 +335,62 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
 .info th { width: 6em; white-space: nowrap; color: var(--ink-soft); font-weight: 500; }
 #mini-map { height: 260px; border: var(--line); border-radius: var(--radius); margin-top: 12px; }
 
-/* ===== 9. 頁尾、資料警告 ===== */
+/* ===== 9. 一日路線 ===== */
+.route {
+  border: 1.5px dashed var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 14px 16px;
+  margin-bottom: 24px;
+}
+.route h2 { margin-bottom: 0; }
+.route h2:focus { outline: none; }
+.route__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-height: 40px; }
+.route__head .btn { margin-left: auto; }
+#route-options { margin-top: 10px; gap: 8px 12px; }
+.route__list { list-style: none; margin: 14px 0 0; padding: 0; }
+.route__list:empty { display: none; }
+.route__sum { margin: 8px 0 0; }
+.route__sum small { font-family: var(--font-sans); font-size: 13px; }
+.route__warn { color: var(--red); font-weight: 700; }
+.stop__main { display: flex; align-items: flex-start; gap: 12px; }
+.stop__no {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--red);
+  color: var(--paper);
+  font-family: var(--font-sans);
+  font-weight: 700;
+  line-height: 30px;
+  text-align: center;
+}
+.stop--closed .stop__no { background: var(--ink-soft); }
+.stop__body { flex: 1; min-width: 0; }
+.stop__name { font-size: 19px; font-weight: 700; }
+.stop__time { display: block; font-family: var(--font-sans); font-size: 14px; line-height: 1.5; }
+.stop--closed .stop__time:not(.muted) { color: var(--red); font-weight: 700; }
+.stop__leg { margin: 4px 0; padding-left: 10px; font-family: var(--font-sans); font-size: 14px; color: var(--ink-soft); }
+/* 捲到下面時，畫面底部的「看路線」按鈕 */
+.route-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 1100;
+  transform: translateX(-50%);
+  min-height: 44px;
+  padding: 4px 22px;
+  box-shadow: 3px 3px 0 var(--mustard);
+}
+
+/* ===== 10. 頁尾、資料警告 ===== */
 .footer {
   text-align: center;
   font-family: var(--font-sans);
   font-size: 13px;
   color: var(--ink-soft);
-  padding: 32px 16px 40px;
+  padding: 32px 16px 80px;   /* 下面留空，才不會被「看路線」按鈕蓋住 */
   border-top: 1px dashed var(--ink-soft);
   margin-top: 40px;
 }
