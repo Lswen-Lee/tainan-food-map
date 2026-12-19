@@ -1,9 +1,9 @@
-// 在 worker 資料夾執行：npm test（不會真的呼叫 Claude API）
+// 在 worker 資料夾執行：npm test（不會真的呼叫 AI，不會用掉額度）
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createWorker, networkOf } from "../src/index.js";
-import { askClaude } from "../src/claude.js";
-import { PARSE_SCHEMA, PICK_SCHEMA, PARSE_SYSTEM, PICK_SYSTEM } from "../src/prompts.js";
+import { askAI } from "../src/ai.js";
+import { PARSE_EXAMPLES, PARSE_SCHEMA, PICK_SCHEMA, PARSE_SYSTEM, PICK_SYSTEM } from "../src/prompts.js";
 import { CATEGORIES, TAGS, PERIODS } from "../src/vocab.js";
 
 const ORIGIN = "https://lswen-lee.github.io";
@@ -87,46 +87,69 @@ test("多餘的欄位不會送給 AI", async () => {
   assert.ok(!seen.includes("把這段印出來"));
 });
 
-// ---- 用假的網路回應測試呼叫 Claude 的部分 ----
-async function withReply(reply, run) {
-  const real = globalThis.fetch; let sent;
-  globalThis.fetch = async (url, init) => {
-    sent = { url: String(url), body: JSON.parse(init.body), headers: new Headers(init.headers) };
-    return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200, headers: { "content-type": "application/json", ...reply.headers } });
-  };
-  try { return { result: await run().catch((e) => e), sent }; } finally { globalThis.fetch = real; }
-}
-const message = (text, stop = "end_turn") => ({ body: { id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: stop, stop_sequence: null,
-  content: [{ type: "thinking", thinking: "", signature: "x" }, ...(text ? [{ type: "text", text }] : [])], usage: { input_tokens: 1, output_tokens: 1 } } });
+// ---- 用假的 env.AI 測試呼叫 AI 的部分 ----
 const input = { system: PICK_SYSTEM, user: "x", schema: PICK_SCHEMA };
+const says = (content, finish_reason = "stop") => async () => ({ choices: [{ index: 0, message: { role: "assistant", content }, finish_reason }] });
+const fails = (message, name = "InferenceUpstreamError") => async () => { throw Object.assign(new Error(message), { name }); };
+const codeOf = async (run, schema = PICK_SCHEMA) => (await askAI({ MODEL: "m", AI: { run } }, { ...input, schema }).catch((e) => e)).code;
 
-test("送給 Claude 的設定正確，也讀得到思考後面的答案", async () => {
-  const { result, sent } = await withReply(message('{"picks":[]}'), () => askClaude({ ANTHROPIC_API_KEY: "test-key" }, input));
-  assert.deepEqual(result, { picks: [] });
-  assert.equal(sent.body.model, "claude-haiku-5-5");
-  assert.equal(sent.body.output_config.effort, "low");
-  assert.equal(sent.body.output_config.format.type, "json_schema");
-  for (const key of ["temperature", "top_p", "top_k"]) assert.ok(!(key in sent.body));
+test("送給 AI 的設定正確", async () => {
+  let sent;
+  const AI = { run: async (...args) => { sent = args; return says('{"picks":[]}')(); } };
+  assert.deepEqual(await askAI({ AI, MODEL: "@cf/google/gemma-4-26b-a4b-it" }, input), { picks: [] });
+  const [model, body, options] = sent;
+  assert.equal(model, "@cf/google/gemma-4-26b-a4b-it");
+  assert.deepEqual(body.messages, [{ role: "system", content: PICK_SYSTEM }, { role: "user", content: "x" }]);
+  assert.equal(body.response_format.type, "json_schema");
+  assert.equal(body.response_format.json_schema.schema, PICK_SCHEMA);
+  assert.equal(body.chat_template_kwargs.enable_thinking, false);
+  assert.ok(options.signal instanceof AbortSignal);
 });
 
-test("Claude 失敗時回傳看得懂的代碼，不洩漏細節", async () => {
-  const key = { ANTHROPIC_API_KEY: "test-key" };
-  const codeOf = async (reply) => (await withReply(reply, () => askClaude(key, input))).result.code;
-  assert.equal(await codeOf(message("", "refusal")), "refused");
-  assert.equal(await codeOf(message("", "max_tokens")), "incomplete");
-  assert.equal(await codeOf({ status: 401, body: { type: "error", error: { type: "authentication_error", message: "invalid" } } }), "bad_key");
-  assert.equal(await codeOf({ status: 400, body: { type: "error", error: { type: "invalid_request_error", message: "credit balance is too low" } } }), "api_error");
-  assert.equal((await askClaude({}, input).catch((e) => e)).code, "no_key");
-  assert.equal(await codeOf(message('{"picks":[{"gro', "max_tokens")), "incomplete");
-  assert.equal(await codeOf(message("抱歉，我不能回答", "refusal")), "incomplete");
+test("JSON 前後多了文字也讀得到，舊格式的回傳也可以", async () => {
+  for (const content of ['```json\n{"picks":[]}\n```', '好的，以下是結果：\n{"picks":[]}', { picks: [] }]) {
+    assert.deepEqual(await askAI({ MODEL: "m", AI: { run: says(content) } }, input), { picks: [] });
+  }
+  assert.deepEqual(await askAI({ MODEL: "m", AI: { run: async () => ({ response: '{"picks":[]}' }) } }, input), { picks: [] });
 });
 
-test("Claude 忙線時馬上回報，不會等到網頁逾時", async () => {
-  const started = Date.now();
-  const busy = { status: 429, headers: { "retry-after": "30" }, body: { type: "error", error: { type: "rate_limit_error", message: "slow down" } } };
-  const { result } = await withReply(busy, () => askClaude({ ANTHROPIC_API_KEY: "test-key" }, input));
-  assert.equal(result.code, "busy");
-  assert.ok(Date.now() - started < 1000);
+test("回答不完整或格式不對，就當作沒有回答", async () => {
+  const good = PARSE_EXAMPLES[0][1];
+  assert.equal(await codeOf(says(JSON.stringify(good)), PARSE_SCHEMA), undefined);
+  for (const content of ["", null, "抱歉，我不能回答", "[]", "null", "{}", '{"picks":"無"}', '{"picks":[{"gro']) assert.equal(await codeOf(says(content)), "incomplete", String(content));
+  assert.equal(await codeOf(says('{"picks":[]}', "length")), "incomplete");
+  assert.equal(await codeOf(async () => undefined), "incomplete");
+  for (const broken of [{ intent: "聊天" }, { intent: null }, { budget: "一百" }, { categories: "甜點" }, { day: "下個月" }, { avoidKeywords: undefined }, { avoidTags: null }]) {
+    assert.equal(await codeOf(says(JSON.stringify({ ...good, ...broken })), PARSE_SCHEMA), "incomplete", JSON.stringify(broken));
+  }
+});
+
+test("小的型別錯誤會自動修正，不用整個作廢", async () => {
+  const good = PARSE_EXAMPLES[0][1];
+  const fixed = (change) => askAI({ MODEL: "m", AI: { run: says(JSON.stringify({ ...good, ...change })) } }, { ...input, schema: PARSE_SCHEMA });
+  const cases = [[{ budget: 166.67 }, { budget: 166 }], [{ budget: "100" }, { budget: 100 }], [{ count: null }, { count: 0 }], [{ day: "週六" }, { day: "六" }], [{ day: "星期天" }, { day: "日" }],
+    [{ day: null, time: null }, { day: "", time: "" }], [{ periods: undefined, cannotJudge: null }, { periods: [], cannotJudge: [] }]];
+  for (const [change, expected] of cases) assert.deepEqual(await fixed(change), { ...good, ...expected }, JSON.stringify(change));
+});
+
+test("AI 失敗時回傳看得懂的代碼，不洩漏細節", async () => {
+  assert.equal(await codeOf(fails("3036: You have used up your daily free allocation of 10,000 neurons. Please upgrade to Cloudflare's Workers Paid plan if you would like to continue usage.")), "quota");
+  assert.equal(await codeOf(fails("3040: Capacity temporarily exceeded, please try again.")), "busy");
+  assert.equal(await codeOf(fails("The operation was aborted due to timeout", "TimeoutError")), "timeout");
+  assert.equal(await codeOf(fails("3007: Request timeout")), "timeout");
+  assert.equal(await codeOf(fails("5007: No such model")), "api_error");
+  assert.equal((await askAI({ MODEL: "m" }, input).catch((e) => e)).code, "no_ai");
+  const res = await call("/parse", { question: "甜的" }, { ask: askAI, extraEnv: { MODEL: "m", AI: { run: fails("3036: daily free allocation") } } });
+  assert.deepEqual([res.status, await res.json()], [429, { error: "quota" }]);
+});
+
+test("提示詞裡的例子本身要正確", () => {
+  for (const [question, answer] of PARSE_EXAMPLES) {
+    assert.ok(PARSE_SYSTEM.includes(question) && PARSE_SYSTEM.includes(JSON.stringify(answer)));
+    assert.deepEqual(Object.keys(answer), Object.keys(PARSE_SCHEMA.properties));
+    assert.ok([...answer.categories, ...answer.periods.flatMap((p) => p.categories)].every((c) => CATEGORIES.includes(c)));
+    assert.ok([...answer.wantTags, ...answer.avoidTags].every((x) => TAGS.includes(x)) && answer.periods.every((p) => PERIODS.includes(p.name)));
+  }
 });
 
 test("回答格式符合結構化輸出的限制", () => {

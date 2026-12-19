@@ -2,7 +2,7 @@
 // POST /parse  { question }                      → 把問題轉成篩選條件
 // POST /pick   { question, when, groups }        → 從候選店家挑店並寫原因
 // 網頁送來的東西都不能相信，所以每個欄位都檢查格式和長度。
-import { askClaude, AssistantError } from "./claude.js";
+import { askAI, AssistantError } from "./ai.js";
 import { PARSE_SCHEMA, PARSE_SYSTEM, parseUser, PICK_SCHEMA, PICK_SYSTEM, pickUser } from "./prompts.js";
 import { CATEGORIES, TAGS, PERIODS, PRICES } from "./vocab.js";
 
@@ -74,8 +74,8 @@ async function checkLimit(limiter, key) {
   if (limiter && !(await limiter.limit({ key })).success) throw new AssistantError("too_many", 429);
 }
 
-// ask 可以換成假的，測試時才不用真的呼叫 API
-export function createWorker(ask = askClaude) {
+// ask 可以換成假的，測試時才不用真的呼叫 AI
+export function createWorker(ask = askAI) {
   return {
     async fetch(request, env) {
       const origin = request.headers.get("Origin") || "";

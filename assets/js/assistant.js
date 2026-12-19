@@ -27,7 +27,10 @@
   function normalize(raw) {
     raw = raw && typeof raw === "object" ? raw : {};
     var pick = function (value, allowed) {
-      return unique((Array.isArray(value) ? value : []).filter(function (x) { return has(allowed, x); }));
+      return unique((Array.isArray(value) ? value : []).map(function (x) {
+        x = typeof x === "string" ? x.trim() : "";   // 「排隊」算「排隊名店」，「咖啡廳」算「咖啡」
+        return x.length > 1 && allowed.filter(function (t) { return t.indexOf(x) !== -1 || x.indexOf(t) !== -1; })[0];
+      }).filter(Boolean));
     };
     var words = function (value, max, length) {
       return unique((Array.isArray(value) ? value : []).filter(function (x) { return typeof x === "string"; })
@@ -56,7 +59,7 @@
     }
     if (intent === "排行程") wanted = [];   // 行程的類別寫在各個時段裡
     else periods = [];
-    var avoidKeywords = words(raw.avoidKeywords, 14, 10);
+    var avoidKeywords = words(raw.avoidKeywords, 40, 10);
     return {
       intent: intent,
       day: has(DAY_WORDS.concat(F.DAYS), raw.day) ? raw.day : "",
@@ -329,7 +332,12 @@
   // ---------- 四、檢查 AI 的回答 ----------
 
   // 沒有人吃過，所以不能出現評價。店家資料裡本來就有的字（例如店名）不算。
-  var OPINION = /好吃|好喝|美味|可口|必吃|必點|必喝|必訪|超值|划算|人氣|口碑|最棒|第一名|神店|絕品|銷魂|激推|大推|超讚|cp\s*值|我(?:也|最|很|都)?(?:覺得|吃過|喝過|去過|喜歡|愛|推薦)/i;
+  var OPINION = /好吃|好喝|美味|可口|必吃|必點|必喝|必訪|超值|划算|人氣|口碑|最棒|第一名|神店|絕品|銷魂|激推|大推|[超都很]讚|鮮美|道地|綿密|氛圍|不錯|值得一試|一定要[試吃喝來點]|推薦給你|cp\s*值|我(?:也|最|很|都)?(?:覺得|吃過|喝過|去過|喜歡|愛|推薦)/i;
+
+  // 店家資料沒有這些資訊，寫了就是 AI 自己加的（小型模型會寫「適合帶小孩」來迎合問題）
+  var UNKNOWN = /小孩|小朋友|孩子|親子|兒童|停車|冷氣|約會|寵物|插座|讀書|辦公|寫報告|附近|不用排隊|不必排隊|免排隊|過敏|素食|吃素/;
+  // 只有簡體才有的字
+  var SIMPLIFIED = /[这们个说汤热卖开关点价气时间还没选过饭鱼虾鸡鸭饼馆层杂从为来对会让爱]/;
 
   // 句子裡的價格，「80 元」「八十元」都算。「一塊蛋糕」的塊不是錢
   function pricesIn(text) {
@@ -338,6 +346,27 @@
       var n = toNumber(x.replace(/\s*(元|圓|塊)$/, ""));
       return /塊$/.test(x) && n < 10 ? null : n;
     }).filter(function (n) { return n !== null; });
+  }
+
+  // 價格要寫在對的品項旁邊。「蝦仁飯配鴨蛋只要 65 元」的 65 元只有蝦仁飯，這樣寫會讓人以為含鴨蛋。
+  // 回傳配錯的價格，沒有問題就回傳 undefined
+  function wrongPrice(reason, must) {
+    var items = must.map(function (m) { var x = m.match(/^(.*?)\s*(\d+) 元$/); return x && { name: x[1], price: Number(x[2]) }; }).filter(Boolean);
+    var same = function (text, name) {   // 有連續兩個字一樣，就當作在說這個品項
+      for (var i = 0; i < name.length - 1; i++) if (/^[^\s（）()]{2}$/.test(name.substr(i, 2)) && text.indexOf(name.substr(i, 2)) !== -1) return true;
+      return false;
+    };
+    var re = /(\d+)\s*元/g, from = 0, m;
+    while ((m = re.exec(reason))) {
+      var price = Number(m[1]), owners = items.filter(function (x) { return x.price === price; });
+      var before = reason.slice(from, m.index), after = (reason.slice(re.lastIndex).match(/^的([^，。；]*)/) || [])[1] || "";
+      from = re.lastIndex;
+      if (!owners.length) continue;   // 預算之類的數字，由 reasonProblem 檢查
+      var paired = before.match(/(?:搭配|配上|配著?|加上|加點|和|跟|與)([^，。；、\d]*)$/);
+      var near = after || (paired ? paired[1] : before);
+      // 品項寫在前一句也可以，但「A 配 B ○ 元」的價格要是 B 的
+      if (!owners.some(function (x) { return same(near, x.name); }) && (after || paired || items.some(function (x) { return same(before, x.name); }))) return price;
+    }
   }
 
   // 句子裡的鐘點，換成 24 小時制。沒說上午下午時，兩種都有可能
@@ -364,8 +393,12 @@
     if (typeof reason !== "string" || !reason.trim()) return "沒有寫原因";
     if (reason.length > 70) return "原因太長";
     if (/https?:|www\.|[<>]/i.test(reason)) return "出現網址或程式碼";
+    var latin = (reason.match(/[a-z]+/gi) || []).filter(function (w) { return facts.toLowerCase().indexOf(w.toLowerCase()) === -1; }).join("");
+    if (latin.length > 10 || SIMPLIFIED.test(reason)) return "不是繁體中文";
     var opinion = reason.match(OPINION);
     if (opinion && facts.indexOf(opinion[0]) === -1) return "出現評價「" + opinion[0] + "」";
+    var unknown = reason.match(UNKNOWN);
+    if (unknown && facts.indexOf(unknown[0]) === -1) return "寫了店家資料沒有的「" + unknown[0] + "」";
 
     // AI 沒有拿到開門時間，會把使用者想去的時間誤寫成開門時間
     var opening = reason.match(/開門|開店|開始營業|.{0,2}[就才]開(?!到)/);
@@ -399,16 +432,18 @@
     found.groups.forEach(function (g) { left[g.name] = g.count; });
     (raw && Array.isArray(raw.picks) ? raw.picks : []).forEach(function (p) {
       if (!p || typeof p !== "object") return;
-      var inGroup = function (g) { return g.list.filter(function (x) { return x.shop.slug === p.slug; })[0]; };
+      var inGroup = function (g) { return g.list.filter(function (x) { return x.shop.slug === p.slug || x.shop.name === p.slug; })[0]; };
       var groups = found.groups.filter(inGroup);
       var group = groups.filter(function (g) { return g.name === p.group; })[0] || (groups.length === 1 ? groups[0] : null);
       if (!group) { log.push("「" + String(p.slug).slice(0, 40) + "」不在候選名單裡，已拿掉"); return; }
-      if (used[p.slug] || !left[group.name]) return;
-      var item = inGroup(group);
+      var item = inGroup(group), slug = item.shop.slug;
+      if (used[slug] || !left[group.name]) return;
       var facts = JSON.stringify(forAI(item, group.when)) + window.PRICES[item.shop.price];
       var problem = reasonProblem(p.reason, facts, question + "\n" + pickRequest(question, found).when, found.budget);
+      var price = problem ? undefined : wrongPrice(p.reason, item.shop.must);
+      if (price !== undefined) problem = "把 " + price + " 元寫在別的品項旁邊";
       if (problem) log.push(item.shop.name + "的原因" + problem + "，改用店家資料");
-      used[p.slug] = true;
+      used[slug] = true;
       left[group.name]--;
       picks.push({
         shop: item.shop, at: item.at, group: group,
@@ -417,14 +452,14 @@
     });
     var order = found.groups.map(function (g) { return g.name; });
     picks.sort(function (a, b) { return order.indexOf(a.group.name) - order.indexOf(b.group.name); });
-    // AI 漏掉的時段，由程式補上
+    // AI 漏掉的時段、或挑的店全都不合格時，由程式補上。AI 只是挑得比較少就不硬補，其他候選可能跟問題不合
     found.groups.forEach(function (g) {
       if (picks.some(function (p) { return p.group === g; })) return;
-      var x = g.list.filter(function (y) { return !used[y.shop.slug]; })[0];
-      if (!x) return;
-      used[x.shop.slug] = true;
-      if (picks.length) log.push(g.name + "由程式補上" + x.shop.name);
-      picks.push({ shop: x.shop, at: x.at, group: g, reason: plainReason(x.shop), by: "data" });
+      g.list.filter(function (y) { return !used[y.shop.slug]; }).slice(0, g.count).forEach(function (x) {
+        used[x.shop.slug] = true;
+        log.push((g.name === "推薦" ? "" : g.name) + "由程式補上" + x.shop.name);
+        picks.push({ shop: x.shop, at: x.at, group: g, reason: plainReason(x.shop), by: "data" });
+      });
     });
     picks.sort(function (a, b) { return order.indexOf(a.group.name) - order.indexOf(b.group.name); });
     return { picks: picks, log: log };
@@ -682,7 +717,45 @@
     return c;
   }
 
-  // ---------- 六、整個流程 ----------
+  // ---------- 六、整理 AI 的回答 ----------
+
+  // 「咖啡廳」「甜的」「麵店」是類別，不是點名的食物，拿去比對店名會變成找不到店
+  var GENERIC = /^(?:台灣|台南|在地|熱的?|冰的?|好[吃喝]的?)*(?:咖啡[廳店館]?|甜[的點食]|冰的|點心|下午茶|飲料店?|手搖飲?|喝的|早餐店?|早點|午餐|晚餐|正餐|主食|鹹的|宵夜|消夜|小吃店?|美食|麵食|麵店|飯食)$/;
+
+  // 意思對、寫法不標準的回答，換成程式看得懂的寫法。local 是同一個問題的關鍵字版結果，用來補 AI 漏掉的。
+  // 只用在 AI 的回答。使用者自己改過的條件不能再補，不然拿掉的條件會跑回來。
+  function tidy(raw, local) {
+    raw = Object.assign({}, raw);
+    var strings = function (x) { return (Array.isArray(x) ? x : []).filter(function (w) { return typeof w === "string"; }).map(function (w) { return w.trim(); }); };
+    var avoid = strings(raw.avoidKeywords).join("、").split(/\s*[、，,/]\s*/).filter(Boolean), wanted = strings(raw.keywords);
+    var generic = wanted.filter(function (w) { return GENERIC.test(w); });
+    raw.keywords = wanted.filter(function (w) { return !has(generic, w) && !has(avoid, w); });
+    if (!strings(raw.categories).length) WORDS.categories.forEach(function (c) {
+      if (generic.some(function (w) { return c[0].test(w); })) raw.categories = unique((raw.categories || []).concat(c[1]));
+    });
+    // 「海鮮」「豬肉」要換成菜名會用的字，並加上關鍵字版找到的
+    raw.avoidKeywords = unique(avoid.reduce(function (all, w) { return all.concat(AVOID[w] || w); }, local.avoidKeywords));
+    var time = typeof raw.time === "string" ? raw.time.trim() : "", min = F.toMin(time);
+    if (time && time !== "現在" && !PARTS[time] && isNaN(min)) raw.time = local.time;
+    if (Math.abs(min - F.toMin(local.time)) === F.DAY / 2) raw.time = local.time;   // 「下午三點」寫成 03:00
+    if (PARTS[time] && !isNaN(F.toMin(local.time))) raw.time = local.time;           // 「晚上十點以後」只寫成晚上
+    raw.periods = (Array.isArray(raw.periods) ? raw.periods : []).map(function (p) {
+      p = typeof p === "string" ? { name: p } : p || {};
+      var meal = WORDS.periods.filter(function (x) { return x[0] === p.name || x[1].test(p.name); })[0];
+      return { name: meal && meal[0], categories: p.categories };
+    });
+    // 「從中午一路吃到晚餐」漏掉中間的下午
+    if (raw.intent === local.intent) local.periods.forEach(function (p) {
+      if (!raw.periods.some(function (x) { return x.name === p.name; })) raw.periods.push(p);
+    });
+    // 地址、時間、價格其實都有，不吃的食物已經列入條件，不能說查不到
+    raw.cannotJudge = strings(raw.cannotJudge).filter(function (w) {
+      return !/在哪|哪裡|地址|幾點|營業|多少錢|價格|價位|英文|過敏/.test(w) && !avoid.some(function (a) { return w.indexOf(a) !== -1; });
+    });
+    return raw;
+  }
+
+  // ---------- 七、整個流程 ----------
 
   // opts：question、shops、now、post（呼叫 AI 的函式，沒有就用關鍵字）、onStep，
   //       cond 和 change（使用者改過的條件和說明，有的話跳過第一步）
@@ -699,7 +772,9 @@
       var local = function () { out.parsedBy = "keyword"; return localParse(opts.question, shops, opts.now); };
       if (!post) return Promise.resolve(local());
       step(1);
-      return post("/parse", { question: opts.question }).catch(function (e) { failed(e); return local(); });
+      return post("/parse", { question: opts.question }).then(function (raw) {
+        return tidy(raw, localParse(opts.question, shops, opts.now));
+      }).catch(function (e) { failed(e); return local(); });
     }
 
     return readQuestion().then(function (raw) {
@@ -720,8 +795,8 @@
       out.found = search(shops, out.cond, opts.now);
       out.pickedBy = "data";
       out.picks = plainPicks(out.found);
-      // 說到過敏、卻不知道對什麼過敏：先問清楚，不推薦
-      out.askAllergy = out.allergy && !out.cond.avoidKeywords.length && !/(?:沒有?|不會)過敏|過敏原(?![是為有:：])/.test(opts.question);
+      // 說到過敏、卻不知道對什麼過敏（或寫成程式比對不到的英文）：先問清楚，不推薦
+      out.askAllergy = out.allergy && !out.cond.avoidKeywords.some(function (w) { return /[\u4e00-\u9fff]/.test(w); }) && !/(?:沒有?|不會)過敏|過敏原(?![是為有:：])/.test(opts.question);
       if (out.askAllergy) out.picks = [];
       // 第一步就連不上時，不用再試一次
       if (!out.picks.length || !post || out.error) return out;
@@ -737,7 +812,7 @@
   }
 
   window.FoodAssistant = {
-    normalize: normalize, isNow: isNow, resolveWhen: resolveWhen, whenLabel: whenLabel, search: search, pickRequest: pickRequest,
-    checkPicks: checkPicks, reasonProblem: reasonProblem, localParse: localParse, answer: answer
+    normalize: normalize, tidy: tidy, isNow: isNow, resolveWhen: resolveWhen, whenLabel: whenLabel, search: search, pickRequest: pickRequest,
+    checkPicks: checkPicks, reasonProblem: reasonProblem, wrongPrice: wrongPrice, localParse: localParse, answer: answer
   };
 })();

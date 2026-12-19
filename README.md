@@ -21,7 +21,7 @@
 | `templates/shop-template.html` | 店家詳細頁模板 |
 | `shops/<slug>.html` | 各店家詳細頁 |
 | `assets/` | 樣式、程式、照片 |
-| `worker/` | AI 助理的轉送站，跑在 Cloudflare Workers，保管 API 金鑰（安裝步驟見 [`worker/README.md`](worker/README.md)） |
+| `worker/` | AI 助理的轉送站，跑在 Cloudflare Workers（安裝步驟見 [`worker/README.md`](worker/README.md)） |
 | `log.md` | 變更紀錄 |
 
 ## 怎麼新增一家店
@@ -51,8 +51,8 @@ python -m http.server 8765
 4. **程式** 檢查店家真的在名單裡、原因裡的數字查得到、沒有「好吃」這類評價
 5. 顯示推薦，可以一鍵排成路線
 
-有沒有開、多少錢由程式判斷，AI 不會自己編店家。沒有接上 AI 時，會改用關鍵字找店。問題會送到 Claude（AI）處理，網站本身不儲存任何資料。
+有沒有開、多少錢由程式判斷，AI 不會自己編店家。沒有接上 AI 時，會改用關鍵字找店。問題會送到 Cloudflare 上的 AI（Gemma 4）處理，網站本身不儲存任何資料。
 
 ## 技術
 
-純 HTML／CSS／JavaScript，沒有建置步驟。AI 助理使用 Claude Haiku 5.5，透過 Cloudflare Workers 呼叫。地圖使用 [Leaflet](https://leafletjs.com/) 與 [OpenStreetMap](https://www.openstreetmap.org/)，字體使用 Google Fonts 的霞鶩文楷 TC 與 Noto Sans TC。
+純 HTML／CSS／JavaScript，沒有建置步驟。AI 助理使用 Google 的開源模型 Gemma 4，在 Cloudflare Workers AI 的免費額度內執行。地圖使用 [Leaflet](https://leafletjs.com/) 與 [OpenStreetMap](https://www.openstreetmap.org/)，字體使用 Google Fonts 的霞鶩文楷 TC 與 Noto Sans TC。

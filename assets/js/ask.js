@@ -4,7 +4,7 @@
   var ENDPOINT = ((window.ASSISTANT || {}).endpoint || "").replace(/\/+$/, "");
   var STEPS = ["", "① AI 正在看懂你的問題…", "② 找出有開又符合條件的店…", "③ AI 正在挑店、寫原因…"];
 
-  // 呼叫自己的 worker（API 金鑰放在那裡，網頁上沒有金鑰）
+  // 呼叫自己的 worker，由它去問 AI
   function post(path, body) {
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 20000);
@@ -55,8 +55,10 @@
   function notes(out) {
     var list = [], quote = function (words) { return "「" + words.join("」「") + "」"; };
     if (out.error === "too_many") list.push("這個網路一分鐘內問太多次了，這次先用程式找，等一分鐘再問 AI。");
+    else if (out.error === "quota") list.push("今天的免費 AI 額度用完了，早上 8 點後會恢復。這次先由程式" + (out.parsedBy === "keyword" ? "用關鍵字找店。" : "依條件列出。"));
+    else if (out.error === "incomplete" && out.parsedBy === "keyword") list.push("AI 這次的回答格式不對，改用關鍵字找店，結果可能沒那麼準。");
     else if (out.error && out.parsedBy === "keyword") list.push("AI 暫時連不上，這次改用關鍵字找店，結果可能沒那麼準。");
-    else if (out.error) list.push("AI 看懂了問題，但挑店時沒有回應，下面由程式依條件列出。");
+    else if (out.error) list.push("AI 看懂了問題，但挑店時沒有正確回答，下面由程式依條件列出。");
     else if (!ENDPOINT) list.push("目前是關鍵字模式，還沒接上 AI。");
     if (out.found) {
       if (out.found.missing.length) list.push("店家資料裡沒有" + quote(out.found.missing) + (out.picks.length ? "，先列出其他符合的店。" : "，可以放寬條件或換別的。"));
@@ -182,7 +184,7 @@
       return '<button type="button" class="chip" data-example>' + F.esc(x) + "</button>";
     }).join("");
     $("ask-privacy").textContent = ENDPOINT
-      ? "問題會送到 AI（Claude）處理，請不要輸入姓名、電話等個人資料。" : "";
+      ? "問題會送到 AI（Cloudflare 上的 Gemma 4）處理，請不要輸入姓名、電話等個人資料。" : "";
     $("ask").addEventListener("click", function (e) {
       var example = e.target.closest("[data-example]"), cond = e.target.closest("[data-cond]"), relax = e.target.closest("[data-relax]");
       if (example) { $("ask-input").value = example.textContent; ask(example.textContent); }
