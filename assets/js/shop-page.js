@@ -49,7 +49,7 @@
     if (shop.sources && shop.sources.length) {
       sourcesBox.innerHTML = "<h2>資料來源</h2>" +
         '<p class="muted">以下資訊於 ' + F.esc(shop.checked || "（未註明）") +
-        " 上網查證整理" + (shop.open.checked ? "，營業時間在 " + F.esc(shop.open.checked) + " 再次查證" : "") +
+        " 上網查證整理" + (shop.open.checked && shop.open.checked !== shop.checked ? "，營業時間在 " + F.esc(shop.open.checked) + " 再次查證" : "") +
         "。營業時間與價格可能變動，請以店家公告為準。</p>" +
         '<ol class="sources">' + shop.sources.map(function (u) {
           var host = u;
