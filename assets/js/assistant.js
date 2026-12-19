@@ -136,6 +136,10 @@
   // ---------- 二、篩選 ----------
 
   function plain(text) { return String(text).toLowerCase().replace(/臺/g, "台").replace(/\s+/g, ""); }
+  // 「意面」「面店」是「意麵」「麵店」的錯字，「對面」「裡面」不是。「熱湯」在店家資料裡只寫「湯」
+  function foodWords(text) {
+    return text.replace(/熱(?:騰騰|呼呼)?的?(?=[湯粥])/g, "").replace(/([意拉湯炒乾涼吃燒擔仔])面/g, "$1麵").replace(/(^|[^對裡外上下前後方店門側背])面(?=[包線食店條攤])/g, "$1麵");
+  }
   function shopText(s) { return plain([s.name].concat(s.must, s.oneLiner).join("|")); }
   function mentions(s, words) {
     var text = shopText(s);
@@ -332,10 +336,12 @@
   // ---------- 四、檢查 AI 的回答 ----------
 
   // 沒有人吃過，所以不能出現評價。店家資料裡本來就有的字（例如店名）不算。
-  var OPINION = /好吃|好喝|美味|可口|必吃|必點|必喝|必訪|超值|划算|人氣|口碑|最棒|第一名|神店|絕品|銷魂|激推|大推|[超都很]讚|鮮美|道地|綿密|氛圍|不錯|值得一試|一定要[試吃喝來點]|推薦給你|cp\s*值|我(?:也|最|很|都)?(?:覺得|吃過|喝過|去過|喜歡|愛|推薦)/i;
+  var OPINION = /好吃|好喝|美味|可口|必吃|必點|必喝|必訪|超值|划算|人氣|口碑|最棒|第一名|神店|絕品|銷魂|激推|大推|[超都很]讚|鮮美|道地|綿密|氛圍|不錯|值得一試|一定要[試吃喝來點]|推薦給你|cp\s*值|我(?:也|最|很|都)?(?:覺得|吃過|喝過|去過|喜歡|愛|推薦)/gi;
 
   // 店家資料沒有這些資訊，寫了就是 AI 自己加的（小型模型會寫「適合帶小孩」來迎合問題）
-  var UNKNOWN = /小孩|小朋友|孩子|親子|兒童|停車|冷氣|約會|寵物|插座|讀書|辦公|寫報告|附近|不用排隊|不必排隊|免排隊|過敏|素食|吃素/;
+  var UNKNOWN = /小孩|小朋友|孩子|親子|兒童|長輩|長者|老人|阿公|阿嬤|軟|好咬|清淡|溫和|養生|停車|冷氣|約會|寵物|插座|讀書|辦公|寫報告|附近|不(?:需要?|用|必)排隊|免排隊|不用等|刷卡|信用卡|支付|安靜|寧靜|清幽|不吵|靜謐|清靜|幽靜|過敏|素食|吃素/g;
+  // 這些說法要店家有標示才能寫。沒標示不代表有，也不代表沒有
+  var CLAIMS = { "可內用": /內用|位子|座位|坐[下得坐著]|慢慢坐|[位地][置方]可?以?坐|坐在店/g, "適合聚餐": /聚餐|聚會|適合.{0,3}(?:多人|一群)|大家一起/g, "只收現金": /現金/g };
   // 只有簡體才有的字
   var SIMPLIFIED = /[这们个说汤热卖开关点价气时间还没选过饭鱼虾鸡鸭饼馆层杂从为来对会让爱]/;
 
@@ -352,20 +358,33 @@
   // 回傳配錯的價格，沒有問題就回傳 undefined
   function wrongPrice(reason, must) {
     var items = must.map(function (m) { var x = m.match(/^(.*?)\s*(\d+) 元$/); return x && { name: x[1], price: Number(x[2]) }; }).filter(Boolean);
-    var same = function (text, name) {   // 有連續兩個字一樣，就當作在說這個品項
-      for (var i = 0; i < name.length - 1; i++) if (/^[^\s（）()]{2}$/.test(name.substr(i, 2)) && text.indexOf(name.substr(i, 2)) !== -1) return true;
-      return false;
+    // 離價格最近的品項：價格前面的字找最後一個，後面的字找第一個。有連續兩個字一樣，就當作在說這個品項
+    var nearest = function (text, last) {
+      var at = items.map(function (x) {
+        var best = -1;
+        for (var i = 0; i < x.name.length - 1; i++) {
+          var w = x.name.substr(i, 2), p = /[\s（）()]/.test(w) ? -1 : last ? text.lastIndexOf(w) : text.indexOf(w);
+          if (p !== -1) best = Math.max(best, last ? p : text.length - p);
+        }
+        return best;
+      }), top = Math.max.apply(null, at);
+      return top < 0 ? [] : items.filter(function (x, i) { return at[i] === top; });
     };
     var re = /(\d+)\s*元/g, from = 0, m;
     while ((m = re.exec(reason))) {
-      var price = Number(m[1]), owners = items.filter(function (x) { return x.price === price; });
-      var before = reason.slice(from, m.index), after = (reason.slice(re.lastIndex).match(/^的([^，。；]*)/) || [])[1] || "";
+      var price = Number(m[1]), before = reason.slice(from, m.index), rest = reason.slice(re.lastIndex);
       from = re.lastIndex;
-      if (!owners.length) continue;   // 預算之類的數字，由 reasonProblem 檢查
-      var paired = before.match(/(?:搭配|配上|配著?|加上|加點|和|跟|與)([^，。；、\d]*)$/);
-      var near = after || (paired ? paired[1] : before);
-      // 品項寫在前一句也可以，但「A 配 B ○ 元」的價格要是 B 的
-      if (!owners.some(function (x) { return same(near, x.name); }) && (after || paired || items.some(function (x) { return same(before, x.name); }))) return price;
+      // 預算之類的數字，由 reasonProblem 檢查
+      if (!items.some(function (x) { return x.price === price; }) || /預算[^，。；]{0,3}$/.test(before) || /^\s*(?:以內|以下|內|有找|的?預算)/.test(rest)) continue;
+      // 「65 元的蝦仁飯」「65 元就能吃到蝦仁飯」看後面，其他的看前面
+      var tail = rest.match(/^(的|(?:就|即|便|可以?|能)(?![^，。；]{0,3}[配搭加][^，。；\d]*\d+ *元))([^，。；\d]*)/) || ["", "的", ""], near = nearest(tail[2]);
+      // 「鴨腿飯 120 元可以吃到滿滿的鴨肉」後面是在形容，「65 元就能配鴨蛋湯」才是說價格包含什麼
+      if (tail[1] !== "的" && !/[配搭加]/.test(tail[2])) near = near.concat(nearest(before.split(/[，。；]/).pop(), true));
+      // 「綜合豆花有粉粿和布丁，85 元」列的是配料，價格是前面那個品項的
+      if (!near.length) near = nearest(before, true).concat(nearest(before.replace(/([^還也])(?:有|用|是|放了?|可以?選)(?![配搭加])[^，。；]+(?=[，；])/g, "$1"), true));
+      // 附近沒有品項、價格前面卻寫了別的東西，就是資料裡沒有價格的品項（「圓球提拉米蘇 100 元」）。「一杯 55 元」可以
+      var other = before.split(/[，。；！、]/).pop().replace(/[每一兩三]個?人|身上只有|想[用找]|(?:[一兩三]|\d+)?\s*[杯份碗個顆盤條]|單點|[只才就都也每需要是為約]|售價|價格|大約|[\s：:]/g, "");
+      if (near.length ? !near.some(function (x) { return x.price === price; }) : other && !items.some(function (x) { return x.price === price && x.name.indexOf(other) !== -1; })) return price;
     }
   }
 
@@ -395,10 +414,12 @@
     if (/https?:|www\.|[<>]/i.test(reason)) return "出現網址或程式碼";
     var latin = (reason.match(/[a-z]+/gi) || []).filter(function (w) { return facts.toLowerCase().indexOf(w.toLowerCase()) === -1; }).join("");
     if (latin.length > 10 || SIMPLIFIED.test(reason)) return "不是繁體中文";
-    var opinion = reason.match(OPINION);
-    if (opinion && facts.indexOf(opinion[0]) === -1) return "出現評價「" + opinion[0] + "」";
-    var unknown = reason.match(UNKNOWN);
-    if (unknown && facts.indexOf(unknown[0]) === -1) return "寫了店家資料沒有的「" + unknown[0] + "」";
+    var unlisted = function (re) { return (reason.match(re) || []).filter(function (w) { return facts.indexOf(w) === -1; })[0]; };
+    var opinion = unlisted(OPINION);
+    if (opinion) return "出現評價「" + opinion + "」";
+    var unknown = unlisted(UNKNOWN);
+    Object.keys(CLAIMS).forEach(function (tag) { if (!unknown && facts.indexOf(tag) === -1) unknown = unlisted(CLAIMS[tag]); });
+    if (unknown) return "寫了店家資料沒有的「" + unknown + "」";
 
     // AI 沒有拿到開門時間，會把使用者想去的時間誤寫成開門時間
     var opening = reason.match(/開門|開店|開始營業|.{0,2}[就才]開(?!到)/);
@@ -411,6 +432,9 @@
     if (budget) prices = prices.concat(budget, pricesIn(context));
     var price = pricesIn(reason).filter(function (n) { return !has(prices, n); })[0];
     if (price !== undefined) return "價格「" + (price > 0 ? price + " 元" : "？") + "」查不到";
+    // 「25 元搭配 60 元，剛好在 80 元預算內」：AI 會算錯，由程式加一次
+    var spent = pricesIn(reason).filter(function (n) { return n !== budget && !has(pricesIn(context), n); }).reduce(function (sum, n) { return sum + n; }, 0);
+    if (budget && /預算/.test(reason) && spent > budget) return "加起來超過預算";
 
     // 鐘點要查得到；「到○點」只能是打烊或最後點餐的時間
     var closing = flat(hoursIn(facts, "・[^\"\\d]*").concat(hoursIn(facts, "到\\s*"))), hours = flat(hoursIn(known));
@@ -497,7 +521,7 @@
       ["早上", /早餐/], ["中午", /午餐/], ["下午", /下午茶|甜點|點心/], ["傍晚", /晚餐/], ["晚上", /宵夜|消夜/]
     ],
     parts: [[/凌晨|半夜/, "凌晨"], [/宵夜|消夜|深夜/, "深夜"], [/早上|早餐|上午/, "早上"], [/中午|午餐/, "中午"],
-      [/下午/, "下午"], [/傍晚|晚餐/, "傍晚"], [/晚上|今晚|明晚/, "晚上"]],
+      [/下午/, "下午"], [/傍晚|晚餐/, "傍晚"], [/晚上|今晚|明晚/, "晚上"], [/[今明]早|清晨/, "早上"]],
     // 資料裡沒有的條件，要告訴使用者沒有列入
     unknown: [[/停車/, "好不好停車"], [/附近|旁邊|離.{0,6}近|走路|步行|[遠近]一點|[太很]遠/, "附近"], [/冷氣/, "有沒有冷氣"], [/最好[吃喝]|好不好[吃喝]|哪家.{0,4}好[吃喝]|評價/, "好不好吃"],
       [/小孩|小朋友|親子|兒童/, "適合小孩"], [/約會/, "適合約會"], [/寵物|狗狗/, "帶寵物"], [/插座|讀書|報告|辦公|wifi/, "適合讀書工作"],
@@ -508,7 +532,7 @@
   // 這些字在店家資料裡也會出現，但不是使用者點名的食物
   var COMMON = /^(早餐店?|咖啡館|小吃|麵食|飯食|甜點|飲料|咖啡|宵夜|推薦|台南|中西區?|老店|專賣|好吃|可以|綜合|下午|晚上|早上|傍晚|中午|附近|什麼|冬季|限定|任選|一家|兩家|三家|元|開到|三個|三顆|媽媽|私房)$/;
   // 來台南常會問的食物。資料裡沒有時要直說，不能拆成「肉湯」「肉飯」去找
-  var FOODS = /牛肉湯|牛肉麵|牛肉鍋|火鍋|滷肉飯|魯肉飯|火?雞肉飯|豬腳飯|蚵仔煎|蚵仔麵線|麵線|碗粿|棺材板|肉圓|擔仔麵|虱目魚|土魠魚羹|魷魚羹|肉羹|生魚片|壽司|拉麵|義大利麵|鹹粥|水餃|鍋貼|小籠包|臭豆腐|[剉刨芒雪][果花]?冰|刈包|割包|肉粽|粽子|潤餅|[鹽鹹]酥雞|炸雞|牛排|漢堡|披薩|咖哩|燉飯|丼飯|便當|蔥油餅|油條|四神湯|薑母鴨|羊肉爐|珍珠奶茶|冬瓜茶|青草茶|楊桃湯|鬆餅|蛋糕|麵包|燒肉|熱炒|吃到飽/g;
+  var FOODS = /牛肉湯|牛肉麵|牛肉鍋|火鍋|滷肉飯|魯肉飯|火?雞肉飯|豬腳飯?|蚵仔煎|蚵仔麵線|麵線|碗粿|棺材板|肉圓|擔仔麵|虱目魚|土魠魚羹|魷魚羹|肉羹|生魚片|壽司|拉麵|義大利麵|鹹粥|水餃|鍋貼|小籠包|臭豆腐|[剉刨芒雪][果花]?冰|刈包|割包|肉粽|粽子|潤餅|[鹽鹹]酥雞|炸雞|牛排|漢堡|披薩|咖哩|燉飯|丼飯|便當|蔥油餅|油條|四神湯|薑母鴨|羊肉爐|珍珠奶茶|冬瓜茶|青草茶|楊桃湯|鬆餅|蛋糕|麵包|燒肉|熱炒|吃到飽/g;
   // 「想吃○○」後面如果是這些字，就不是在點名食物
   var GENERAL = /什麼|東西|哪|店|甜|冰|早餐|午餐|晚餐|宵夜|消夜|咖啡|飲料|小吃|麵|飯|便宜|飽|點心|手搖|下午茶|內用|外帶|好吃|好喝|美食|推薦|熱|鹹|喝|吃|一下|地方|餐|家|隨便|都可以|附近|停車|冷氣|小孩|約會|開|人|元|塊|位/;
   var CITIES = "(?:台北|新北|基隆|桃園|新竹|苗栗|台中|彰化|南投|雲林|嘉義|高雄|屏東|宜蘭|花蓮|台東|澎湖|金門)";
@@ -526,10 +550,12 @@
   var NOT_CATEGORY = { "甜點": "甜點", "甜食": "甜點", "甜的": "甜點", "麵食": "麵食", "麵": "麵食", "飯": "飯食", "飲料": "飲料", "咖啡": "咖啡", "小吃": "小吃" };
 
   // 從一句話裡找出不吃的食物。strict：要從開頭就是食物，遇到別的字就停（「羊肉想喝湯」只取羊肉）
-  function foodsIn(text, names, strict) {
+  // whole：常見的菜名不拆開，「不吃牛肉麵」不是不吃牛肉、也不是不吃麵
+  function foodsIn(text, names, strict, whole) {
     var out = { words: [], categories: [], length: 0 }, i = 0;
     while (i < text.length) {
-      var hit = "";
+      var hit = "", dish = whole && text.slice(i).match(FOODS);
+      if (dish && text.indexOf(dish[0], i) === i) { out.words.push(dish[0]); i += dish[0].length; out.length = i; continue; }
       for (var size = Math.min(6, text.length - i); size >= 1 && !hit; size--) {
         var w = text.slice(i, i + size);
         if (AVOID[w] || NOT_CATEGORY[w] || (size > 1 && names.indexOf(w) !== -1 && !COMMON.test(w))) hit = w;
@@ -546,18 +572,23 @@
     return out;
   }
 
+  function partOf(text) { return (WORDS.parts.filter(function (p) { return p[0].test(text); })[0] || [])[1] || ""; }
+
   // 這句話在說幾點。「便宜一點」「週六三點」不能看錯
+  // near 是緊接在鐘點前面的早晚（「早上逛完，下午三點」的下午），沒有就是空字串
   function clockIn(q, part) {
     var text = q.replace(/(?:週|周|星期|禮拜)[日天一二三四五六]/g, "|").replace(/一點(?![半多鐘整])/g, function (x, i, all) {
       return /(^|\||十|上|午|餐|茶|夜|晨|今晚|明晚|天)$/.test(all.slice(0, i)) ? x : "|";
     });
     var m = text.match(/(\d{1,2})(?::(\d{2})|點(?!心)(半)?)/) || text.match(/([一二三四五六七八九十兩]{1,3})()點(?!心)(半)?/);
-    if (!m) return "";
+    if (!m) return { time: "", near: "", count: 0 };
+    var near = partOf((text.slice(0, m.index).match(/(..)(?:的|大概|大約|差不多|約莫?|超過|過了?|快|我們?|想|要|在)*$/) || [])[1] || "");
+    part = near || part;
     var h = toNumber(m[1]), night = has(["晚上", "深夜"], part);
     var late = part ? night || has(["下午", "傍晚"], part) || (part === "中午" && h < 5) : !m[2] && h < 6;
     if (h < 12 && late && !(night && h < 5)) h += 12;             // 「晚上一點」是凌晨
     if (h === 12 && (night || part === "凌晨")) h = 0;
-    return h > 24 ? "" : ("0" + (h % 24)).slice(-2) + ":" + (m[2] || (m[3] ? "30" : "00"));
+    return { time: h > 24 ? "" : ("0" + (h % 24)).slice(-2) + ":" + (m[2] || (m[3] ? "30" : "00")), near: near, count: (text.match(/\d{1,2}(?::\d{2}|點(?!心))|[一二三四五六七八九十兩]{1,3}點(?!心)/g) || []).length };
   }
 
   function budgetIn(q) {
@@ -573,7 +604,8 @@
     if (now === undefined) now = F.taipeiNow();
     var c = { intent: "推薦", day: "", time: "", budget: 0, categories: [], keywords: [], avoidKeywords: [], wantTags: [], avoidTags: [], periods: [], cannotJudge: [] };
     var names = shops.map(function (s) { return plain([s.name].concat(s.must).join("|")).replace(/[\d元（）()]/g, "|"); }).join("|");
-    var q = plain(question).replace(/(\d),(?=\d{3})/g, "$1").replace(/[，。！？；,.!?~～;]/g, "|"), no = [], m;
+    var q = foodWords(plain(question)).replace(/(\d),(?=\d{3})/g, "$1").replace(/[，。！？；,.!?~～;]/g, "|"), no = [], m;
+    var whole = !/過敏|不耐/.test(q);   // 說到過敏時照樣拆開，寧可少推薦
     var avoid = function (found) { c.avoidKeywords = c.avoidKeywords.concat(found.words); no = no.concat(found.categories); };
 
     // 先處理不吃的食物並從句子裡拿掉，才不會反而拿去找店
@@ -593,27 +625,29 @@
       return (cut[1] || "").replace(/我?[對有]$/, "") + "|";
     });
     // 「剛吃飽」「晚餐後」「吃完午餐」說的是已經吃過的，不是現在想吃的
+    if (now % F.DAY >= 11 * 60) q = q.replace(/今早/g, "|");   // 中午以後說「今早」是在講已經過去的事
     var said = q;
     q = q.replace(/剛剛?吃飽(?:飯|了)?|吃飽(?:飯|了|以?後)|飯[前後]|[早午晚]餐(?:[以之]?[前後]|(?:已經|剛剛?)*吃(?:過|完|飽|了)了?)|[吃喝](?:過|完|了)了?(?:[早午晚]餐|飯)了?/g, "|");
     // 每個「不吃」前面先切開，才會各自處理。「有沒有」「不怕」「沒吃過」不算
-    var NO = "不(?:太|是很|怎麼)?(?:可以|喜歡|習慣|[想能敢愛])?[吃喝]|不(?:太|是很|怎麼)?(?:喜歡|愛)|不要[吃喝加有]?|不[加含]|別[吃喝]|(?:沒辦法|無法)[吃喝]|討厭|避開|沒有|怕|除了(?!.*[還也][想要])|[吃喝](?:過|完|膩|了)了?";
+    var NO = "不(?:太|是很|怎麼)?(?:可以|喜歡|習慣|[想能敢愛])?[吃喝]|不(?:太|是很|怎麼)?(?:喜歡|愛)|不要[吃喝加有]?|不[加含]|別[吃喝]|(?:沒辦法|無法)[吃喝]|討厭|避開|沒有(?![吃喝]過)|怕|除了(?!.*[還也][想要])|[吃喝](?:過|完|膩|了)了?";
     q = q.replace(new RegExp("([有不沒要想能敢]|有人|誰)?(" + NO + ")", "g"), function (all, pre, word) {
       return (pre === "有" && word === "沒有") || (pre === "不" && word === "怕") || (/^(?:有|沒|有人|誰)$/.test(pre) && /^[吃喝]/.test(word)) || (pre && word.indexOf("不" + pre) === 0) ? all : (pre || "") + "|" + word;
     });
     q = q.replace(new RegExp("([^|]*)\\|(" + NO + ")([^|]*)", "g"), function (all, before, word, rest) {
-      var found = foodsIn(rest, names, true);
+      var found = foodsIn(rest, names, true, whole);
+      if (word === "沒有" && !/^(?:的|就)/.test(rest.slice(found.length))) return all;   // 「沒有火鍋店嗎」是在問有沒有，「沒有牛肉的」才是不吃
       if (found.length) { avoid(found); return before + "|" + rest.slice(found.length); }
       // 食物寫在前面：「羊肉我不吃」「豆花吃過了」
       var head = before.replace(/^(?:我|但是?|可是|還有)+/, "").replace(/(?:我|都|也|已經|昨天|剛剛?)+$/, "");
       if (/[吃喝]/.test(word) && head && !/^(?:太|很)/.test(rest)) {
-        found = foodsIn(head, names, true);
+        found = foodsIn(head, names, true, whole);
         if (found.length === head.length) { avoid(found); return "|" + rest; }
       }
       if (!/^(?:不|別|討厭|避開)/.test(word) || !/^[^、]{2,4}$/.test(rest) || /排隊|太|很|現金|等|貴|遠|走|人|餐|宵夜/.test(rest)) return all;
       c.cannotJudge.push("不要" + rest);
       return before + "|";
     }).replace(/([^|]+?)(?:以外|之外|除外|(?:我|都)*不行)/g, function (all, before) {   // 「豆花以外的甜點」
-      var found = foodsIn(before, names, true);
+      var found = foodsIn(before, names, true, whole);
       if (found.length !== before.length) return all;
       avoid(found);
       return "|";
@@ -631,18 +665,22 @@
         if (days > 6) c.cannotJudge.push(all + "當天的店休");
         return "|";
       });
-    var day = q.match(/(今天|今晚|明天|明晚|後天)/), week = q.match(/(?:週|周|星期|禮拜)([日天一二三四五六])/);
+    var day = q.match(/(今天|今晚|明天|明晚|後天)/) || q.match(/(今早|明早)/), week = q.match(/(?:週|周|星期|禮拜)([日天一二三四五六])/);
     if (days !== null) c.day = DAY_WORDS[days] || F.DAYS[(today + days) % 7];
-    else if (day) c.day = { "今晚": "今天", "明晚": "明天" }[day[1]] || day[1];
+    else if (day) c.day = { "今晚": "今天", "今早": "今天", "明晚": "明天", "明早": "明天" }[day[1]] || day[1];
     else if (week) c.day = week[1].replace("天", "日");
     else if (/週末|周末/.test(q)) c.day = "六";
 
-    var partOf = function (text) { return (WORDS.parts.filter(function (p) { return p[0].test(text); })[0] || [])[1]; };
-    var part = partOf(q) || partOf(said);
-    c.time = clockIn(q, part);
+    var part = partOf(q) || partOf(said), clock = clockIn(q, part);
+    c.time = clock.time;
+    c.near = clock.near;
+    c.clocks = clock.count;
+    part = clock.near || part;
     if (isNaN(F.toMin(c.time))) c.time = /現在|等一下|等下|待會|馬上/.test(q) ? "現在" : part || "";
     // 「明晚一點」「週六晚上十二點」其實是隔天的凌晨
-    else if (c.day && c.day !== "今天" && has(["晚上", "深夜"], part) && F.toMin(c.time) < 5 * 60) {
+    // 要緊接著說才算，「明天放假，晚上十二點」是今晚
+    else if (c.day && c.day !== "今天" && has(["晚上", "深夜"], part) && F.toMin(c.time) < 5 * 60 && (days !== null || /(?:明天?|後天|(?:週|周|星期|禮拜)[日天一二三四五六末])(?:[^|晚]*[吃喝]|(?:的|我們?|大概|大約)*(?:晚|宵夜|消夜|深夜))/.test(q))) {
+      c.nextDay = true;
       c.day = c.day === "明天" ? "後天" : has(F.DAYS, c.day) ? F.DAYS[(F.DAYS.indexOf(c.day) + 1) % 7] : c.day;
     }
 
@@ -701,6 +739,7 @@
       var place = function (word) { return order.findIndex(function (re) { return re.test(word); }); };
       if (place(span[2]) > place(span[1])) periods = WORDS.periods.slice(place(span[1]), place(span[2]) + 1);
     }
+    c.span = !!span;
     var meals = periods.filter(function (p) { return p[0] !== "下午"; }).length;   // 「早餐想吃甜點」不是排行程
     var asking = c.cannotJudge.length && /有什麼|哪/.test(q);   // 「附近有什麼」
     var food = asking || [c.categories, c.keywords, c.avoidKeywords, c.wantTags, c.avoidTags].some(function (x) { return x.length; }) || c.budget;
@@ -723,10 +762,11 @@
   var GENERIC = /^(?:台灣|台南|在地|熱的?|冰的?|好[吃喝]的?)*(?:咖啡[廳店館]?|甜[的點食]|冰的|點心|下午茶|飲料店?|手搖飲?|喝的|早餐店?|早點|午餐|晚餐|正餐|主食|鹹的|宵夜|消夜|小吃店?|美食|麵食|麵店|飯食)$/;
 
   // 意思對、寫法不標準的回答，換成程式看得懂的寫法。local 是同一個問題的關鍵字版結果，用來補 AI 漏掉的。
+  // 關鍵字版比 AI 更容易看錯，所以只補有把握的；AI 已經說清楚的不能改。
   // 只用在 AI 的回答。使用者自己改過的條件不能再補，不然拿掉的條件會跑回來。
   function tidy(raw, local) {
     raw = Object.assign({}, raw);
-    var strings = function (x) { return (Array.isArray(x) ? x : []).filter(function (w) { return typeof w === "string"; }).map(function (w) { return w.trim(); }); };
+    var strings = function (x) { return (Array.isArray(x) ? x : []).filter(function (w) { return typeof w === "string"; }).map(function (w) { return foodWords(w.trim()); }); };
     var avoid = strings(raw.avoidKeywords).join("、").split(/\s*[、，,/]\s*/).filter(Boolean), wanted = strings(raw.keywords);
     var generic = wanted.filter(function (w) { return GENERIC.test(w); });
     raw.keywords = wanted.filter(function (w) { return !has(generic, w) && !has(avoid, w); });
@@ -734,18 +774,27 @@
       if (generic.some(function (w) { return c[0].test(w); })) raw.categories = unique((raw.categories || []).concat(c[1]));
     });
     // 「海鮮」「豬肉」要換成菜名會用的字，並加上關鍵字版找到的
-    raw.avoidKeywords = unique(avoid.reduce(function (all, w) { return all.concat(AVOID[w] || w); }, local.avoidKeywords));
+    // 但點名想吃的不能變成不吃（「朋友吃了蝦仁飯很推薦」），AI 寫了完整菜名時也不加其中一部分的字
+    var missed = local.avoidKeywords.filter(function (w) {
+      return !raw.keywords.some(function (k) { return k.indexOf(w) !== -1; }) && !avoid.some(function (a) { return !AVOID[a] && a !== w && a.indexOf(w) !== -1; });
+    });
+    raw.avoidKeywords = unique(avoid.reduce(function (all, w) { return all.concat(AVOID[w] || w); }, missed));
     var time = typeof raw.time === "string" ? raw.time.trim() : "", min = F.toMin(time);
-    if (time && time !== "現在" && !PARTS[time] && isNaN(min)) raw.time = local.time;
-    if (Math.abs(min - F.toMin(local.time)) === F.DAY / 2) raw.time = local.time;   // 「下午三點」寫成 03:00
-    if (PARTS[time] && !isNaN(F.toMin(local.time))) raw.time = local.time;           // 「晚上十點以後」只寫成晚上
+    if (time && time !== "現在" && !PARTS[time] && isNaN(min)) raw.time = time = partOf(time) || local.time;
+    // 早晚要緊接在鐘點前面才能改，不然「明天七點下班」會變成早上，「早上十點到台南，晚上想吃麵」會變成十點
+    var late = function (p) { return has(["晚上", "深夜", "凌晨"], p) ? "晚上" : p; }, clock = F.toMin(local.time);
+    if (local.near && !isNaN(clock)) {
+      if (local.clocks === 1 && Math.abs(min - clock) === F.DAY / 2) raw.time = local.time;   // 「下午三點」寫成 03:00
+      if (PARTS[time] && late(time) === late(local.near) && !(time === "深夜" && clock >= 5 * 60 && clock < 21 * 60)) raw.time = local.time;   // 「晚上十點以後」只寫成晚上。「晚上七點看電影，看完吃宵夜」不算
+      if (local.nextDay && raw.time === local.time && raw.day !== "今天") raw.day = local.day;   // 「明晚一點」是後天凌晨
+    }
     raw.periods = (Array.isArray(raw.periods) ? raw.periods : []).map(function (p) {
       p = typeof p === "string" ? { name: p } : p || {};
       var meal = WORDS.periods.filter(function (x) { return x[0] === p.name || x[1].test(p.name); })[0];
       return { name: meal && meal[0], categories: p.categories };
     });
-    // 「從中午一路吃到晚餐」漏掉中間的下午
-    if (raw.intent === local.intent) local.periods.forEach(function (p) {
+    // 「從中午一路吃到晚餐」漏掉中間的下午。沒說「從○到○」就不補，可能是使用者說不用排的（「飯店有附早餐」）
+    if (local.span && raw.intent === local.intent) local.periods.forEach(function (p) {
       if (!raw.periods.some(function (x) { return x.name === p.name; })) raw.periods.push(p);
     });
     // 地址、時間、價格其實都有，不吃的食物已經列入條件，不能說查不到
@@ -798,8 +847,8 @@
       // 說到過敏、卻不知道對什麼過敏（或寫成程式比對不到的英文）：先問清楚，不推薦
       out.askAllergy = out.allergy && !out.cond.avoidKeywords.some(function (w) { return /[\u4e00-\u9fff]/.test(w); }) && !/(?:沒有?|不會)過敏|過敏原(?![是為有:：])/.test(opts.question);
       if (out.askAllergy) out.picks = [];
-      // 第一步就連不上時，不用再試一次
-      if (!out.picks.length || !post || out.error) return out;
+      // 第一步就連不上時，不用再試一次。說到過敏時由程式挑，AI 可能會寫「不含花生」，但店家資料沒有過敏原資訊
+      if (!out.picks.length || !post || out.error || out.allergy) return out;
       step(3);
       return post("/pick", pickRequest(asked, out.found)).then(function (raw) {
         var checked = checkPicks(raw, out.found, asked);

@@ -104,7 +104,7 @@
         return (g.name === "推薦" ? "" : g.name) + g.found + " 家符合" + (g.list.length ? "（" + names(g.list.slice(0, 8)) + (g.found > 8 ? "…" : "") + "）" : "");
       }).join("；")
     ];
-    if (out.picks.length) rows.push(by(out.pickedBy === "ai", "程式") + "挑出：" + names(out.picks));
+    if (out.picks.length) rows.push(by(out.pickedBy === "ai", "程式") + "挑出" + (out.allergy ? "（說到過敏時不讓 AI 寫原因，避免寫錯）" : "") + "：" + names(out.picks));
     if (out.pickedBy === "ai" || out.log.length) {
       rows.push(by(false, "程式") + "檢查 AI 的回答：" + (out.log.length ? F.esc(out.log.join("；")) : "店家都在名單裡，原因裡的數字都查得到"));
     }
