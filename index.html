@@ -20,6 +20,19 @@
   </header>
 
   <main class="wrap">
+    <section class="ask" id="ask" aria-labelledby="ask-title">
+      <h2 id="ask-title" tabindex="-1">想吃什麼？直接問</h2>
+      <form class="ask__form" id="ask-form">
+        <input class="field" id="ask-input" type="text" maxlength="150" autocomplete="off" aria-labelledby="ask-title" aria-describedby="ask-privacy" placeholder="打一句話，例如：下午想吃冰，不想排隊">
+        <button type="submit" class="btn btn--ink">幫我找</button>
+      </form>
+      <div class="filter-row" id="ask-examples"></div>
+      <small id="ask-privacy"></small>
+      <p class="ask__status" id="ask-status" role="status"></p>
+      <div id="ask-notes" role="status"></div>
+      <div id="ask-result"></div>
+    </section>
+
     <section class="filters" aria-label="篩選店家">
       <div class="filter-row"><span class="filter-row__label">狀態</span><span id="filter-status" class="filter-row" role="group" aria-label="狀態"></span></div>
       <div class="filter-row">
@@ -70,6 +83,8 @@
   <script src="data/shops.js"></script>
   <script src="assets/js/common.js"></script>
   <script src="assets/js/route.js"></script>
+  <script src="assets/js/assistant.js"></script>
+  <script src="assets/js/ask.js"></script>
   <script src="assets/js/main.js"></script>
 </body>
 </html>

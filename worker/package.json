@@ -1,0 +1,17 @@
+{
+  "name": "food-map-assistant",
+  "private": true,
+  "type": "module",
+  "description": "巷口食記 AI 美食助理的 API 轉送程式（Cloudflare Workers）",
+  "scripts": {
+    "test": "node --test",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.23.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}

@@ -51,12 +51,12 @@
   }
 
   // 分早中晚吃：每家店配一個時段，時間由 MEALS 決定
-  function simulateMeals(shops, slots, dayStart) {
+  function simulateMeals(shops, slots, dayStart, from) {
     var pairs = shops.map(function (shop, i) { return { shop: shop, slot: slots[i] }; });
     pairs.sort(function (a, b) { return F.toMin(a.slot.time) - F.toMin(b.slot.time); });
     return pairs.map(function (p, i) {
       var meters = i ? walkMeters(pairs[i - 1].shop, p.shop) : 0;
-      var a = arrive(p.shop, dayStart + F.toMin(p.slot.time));
+      var a = arrive(p.shop, dayStart + Math.max(F.toMin(p.slot.time), from));
       return {
         shop: p.shop, slot: p.slot, meters: meters, minutes: walkMinutes(meters),
         at: a.at, wait: a.wait, info: a.info, misfit: p.slot.fits.indexOf(p.shop.category) === -1
@@ -85,8 +85,11 @@
   // opts：mode "walk" 或 "meals"、day 0–6、start 出發時間（當天第幾分鐘）、stay 每家停留幾分鐘
   function plan(shops, opts) {
     var dayStart = opts.day * F.DAY;
+    // slots：只排這些時段（AI 助理用），這時 start 是最早幾點能到；沒給或不夠放就用全部時段
+    var slots = window.MEALS.filter(function (m) { return (opts.slots || []).indexOf(m.name) !== -1; });
+    var limited = slots.length >= shops.length;
     var tries = opts.mode === "meals"
-      ? permutations(window.MEALS, shops.length).map(function (slots) { return simulateMeals(shops, slots, dayStart); })
+      ? permutations(limited ? slots : window.MEALS, shops.length).map(function (s) { return simulateMeals(shops, s, dayStart, limited ? opts.start : 0); })
       : permutations(shops, shops.length).map(function (order) { return simulateWalk(order, dayStart + opts.start, opts.stay); });
     var best = null, bestCost = null;
     tries.forEach(function (stops) {
@@ -114,7 +117,7 @@
   function createPanel(ctx) {
     var $ = function (id) { return document.getElementById(id); };
     var picked = [];          // 已選店家的 slug，照加入順序
-    var opts = { mode: "walk", day: 0, start: 600, stay: 40 };
+    var opts = { mode: "walk", day: 0, start: 600, stay: 40, slots: [] };
     var STAYS = [20, 40, 60, 90];
     var line = null;
     var bySlug = {};
@@ -213,12 +216,15 @@
         btn.disabled = full && !on;
         btn.textContent = on ? "✓ 在路線裡" : full ? "路線滿了" : "＋ 加入路線";
       });
+      // AI 推薦的「排成路線」會蓋掉原本的路線，有路線時才提醒
+      document.querySelectorAll("[data-route-replace]").forEach(function (el) { el.hidden = !picked.length; });
     }
 
     // 網址記下店家和設定，看完詳細頁回來不會不見，也可以直接傳給朋友
     function syncHash() {
       var hash = !picked.length ? "" : "#route=" + picked.join(",") + "&mode=" + opts.mode + "&day=" + opts.day +
-        "&start=" + F.toTime(opts.start).replace(":", "") + "&stay=" + opts.stay;
+        "&start=" + F.toTime(opts.start).replace(":", "") + "&stay=" + opts.stay +
+        (opts.slots.length ? "&slots=" + window.MEALS.map(function (m, i) { return opts.slots.indexOf(m.name) === -1 ? "" : i; }).join("") : "");
       if (location.hash === hash) return;
       try { history.replaceState(null, "", location.pathname + location.search + hash); } catch (e) {}
     }
@@ -253,6 +259,7 @@
 
     function setPicked(next) {
       if (!picked.length && next.length) startWhen();
+      if (next.length > picked.length) opts.slots = [];   // 自己加了店，就不限 AI 說的時段
       picked = next;
       render();
       ctx.onChange();
@@ -265,6 +272,23 @@
       else if (picked.length < CFG.max) setPicked(picked.concat(slug));
     }
 
+    // 一次放進好幾家，會取代原本的路線（AI 助理用）
+    function set(slugs, next) {
+      picked = slugs.filter(function (slug) { return bySlug[slug]; }).slice(0, CFG.max);
+      opts.mode = next.mode;
+      opts.day = next.day;
+      opts.start = next.start;
+      opts.slots = next.slots || [];
+      render();
+      ctx.onChange();
+      show();
+    }
+
+    function show() {
+      $("route").scrollIntoView({ behavior: "smooth", block: "start" });
+      $("route-title").focus({ preventScroll: true });
+    }
+
     // 從網址讀回店家和設定，寫錯或沒寫的就用預設值
     function readHash() {
       var q = new URLSearchParams(location.hash.slice(1));
@@ -273,6 +297,7 @@
       }).slice(0, CFG.max);
       if (!picked.length) return;
       startWhen();
+      opts.slots = window.MEALS.filter(function (m, i) { return (q.get("slots") || "").indexOf(i) !== -1; }).map(function (m) { return m.name; });
       var start = F.toMin((q.get("start") || "").replace(/^(\d\d)(\d\d)$/, "$1:$2"));
       if (q.get("mode") === "meals" || q.get("mode") === "walk") opts.mode = q.get("mode");
       if (/^[0-6]$/.test(q.get("day") || "")) opts.day = Number(q.get("day"));
@@ -292,14 +317,11 @@
     $("route-start").addEventListener("change", function () {
       var min = F.toMin(this.value);
       if (isNaN(min)) { this.value = F.toTime(opts.start); return; }
-      opts.start = min; render();
+      opts.start = min; opts.slots = []; render();
     });
     $("route-stay").innerHTML = STAYS.map(function (n) { return '<option value="' + n + '">' + n + " 分鐘</option>"; }).join("");
     $("route-stay").addEventListener("change", function () { opts.stay = Number(this.value); render(); });
-    $("route-bar").addEventListener("click", function () {
-      $("route").scrollIntoView({ behavior: "smooth", block: "start" });
-      $("route-title").focus({ preventScroll: true });
-    });
+    $("route-bar").addEventListener("click", show);
     window.addEventListener("hashchange", function () { readHash(); render(); ctx.onChange(); });
     // 去詳細頁時把路線一起帶過去，按「← 回地圖」才接得回來（shop-page.js 會用到）。
     // 用捕獲階段（true），因為地圖的彈出視窗會擋住一般的點擊事件。
@@ -322,7 +344,7 @@
 
     readHash();
     return {
-      render: render, toggle: toggle, syncButtons: syncButtons,
+      render: render, toggle: toggle, set: set, syncButtons: syncButtons,
       has: function (slug) { return picked.indexOf(slug) !== -1; }
     };
   }

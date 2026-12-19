@@ -3,3 +3,7 @@
 Thumbs.db
 繳交說明草稿.md
 report/
+node_modules/
+.wrangler/
+.dev.vars*
+.env*

@@ -253,7 +253,7 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
   cursor: pointer;
 }
 .btn:hover { background: var(--mustard); color: var(--ink); }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; background: var(--paper); }
+.btn:disabled, .chip:disabled { opacity: 0.55; cursor: not-allowed; background: var(--paper); }
 .btn--route[aria-pressed="true"] { background: var(--mustard); box-shadow: 2px 2px 0 var(--ink); }
 .btn--ink { background: var(--ink); color: var(--paper); }
 .btn--ink:hover { background: var(--red); color: var(--paper); }
@@ -318,7 +318,7 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
   border-left: 4px solid var(--mustard);
 }
 .section { margin: 28px 0; }
-.section h2, .route h2 {
+.section h2, .route h2, .ask h2 {
   font-size: 24px;
   display: inline-block;
   margin-bottom: 10px;
@@ -384,7 +384,39 @@ h1, h2, h3 { line-height: 1.3; margin: 0; font-weight: 700; }
   box-shadow: 3px 3px 0 var(--mustard);
 }
 
-/* ===== 10. 頁尾、資料警告 ===== */
+/* ===== 10. AI 美食助理 ===== */
+.ask {
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  background: var(--paper);
+  box-shadow: 4px 4px 0 var(--mustard);
+  padding: 14px 16px;
+  margin-bottom: 24px;
+}
+.ask h2:focus { outline: none; }
+.ask__form { display: flex; gap: 8px; margin-bottom: 10px; }
+.ask__form .field { flex: 1; min-width: 0; min-height: 46px; font-family: var(--font-hand); font-size: 17px; }
+.ask__form .btn { flex: none; min-height: 46px; }
+#ask-privacy { display: block; font-family: var(--font-sans); font-size: 13px; margin-top: 8px; }
+#ask-privacy:empty { display: none; }
+.ask__status { margin: 12px 0 8px; font-size: 19px; font-weight: 700; }
+.ask__status:empty { margin: 0; }   /* 不能用 display: none，報讀軟體才會念出新的狀態 */
+.ask[aria-busy="true"] #ask-result { opacity: 0.5; }
+.ask__cond { font-size: 15px; padding: 4px 4px; }
+.ask__note { margin: 0 0 8px; padding-left: 12px; border-left: 4px solid var(--mustard); }
+.ask__picks { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+.pick { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: var(--line); border-radius: var(--radius); background: var(--paper-2); }
+.pick__head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.pick__name { font-size: 20px; font-weight: 700; }
+.pick__reason { margin: 0; }
+.pick__reason small { display: block; font-family: var(--font-sans); font-size: 12px; }
+.ask__route { margin: 0 0 10px; }
+.ask__how { margin-top: 12px; font-family: var(--font-sans); font-size: 14px; }
+.ask__how summary { cursor: pointer; min-height: 40px; line-height: 40px; color: var(--ink-soft); }
+.ask__how ol { margin: 0; padding-left: 1.6em; }
+.ask__by { margin-right: 6px; padding: 0 6px; border: 1px solid var(--ink); border-radius: 4px; font-size: 12px; }
+
+/* ===== 11. 頁尾、資料警告 ===== */
 .footer {
   text-align: center;
   font-family: var(--font-sans);

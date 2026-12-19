@@ -191,6 +191,12 @@
 
   // 時間一直在走：更新「現在有開」的字，有店剛開門或打烊才重畫卡片
   function tick() {
+    // AI 推薦裡的「現在有開」不受下面的篩選影響，一律更新
+    document.querySelectorAll("[data-open-now]").forEach(function (el) {
+      var s = SHOPS.filter(function (x) { return x.slug === el.dataset.openNow; })[0];
+      var html = F.openLine(s, F.taipeiNow(), true);
+      if (el.innerHTML !== html) el.innerHTML = html;
+    });
     if (state.time === "pick") return;
     if (state.time === "now" && SHOPS.filter(matches).map(function (s) { return s.slug; }).join() !== shown) {
       renderCards();
@@ -236,7 +242,8 @@
     onChange: function () { syncMarkers(); }
   });
 
-  document.getElementById("cards").addEventListener("click", function (e) {
+  // 卡片和 AI 推薦上的按鈕
+  function onShopClick(e) {
     var add = e.target.closest("[data-route-add]");
     if (add) {
       // 路線區塊在上面，加店後會變高，把捲動位置補回來，按鈕才不會跑掉
@@ -249,10 +256,16 @@
     if (!btn) return;
     var m = markers[btn.dataset.locate];
     if (!m) return;
+    m.addTo(map);   // AI 推薦的店可能被篩選條件藏起來了
     document.getElementById("map").scrollIntoView({ behavior: "smooth", block: "center" });
     map.flyTo(m.getLatLng(), 17, { duration: 0.8 });
     m.openPopup();
-  });
+  }
+  document.getElementById("cards").addEventListener("click", onShopClick);
+  document.getElementById("ask").addEventListener("click", onShopClick);
+
+  // ---- AI 美食助理 ----
+  window.FoodAsk.createBox({ shops: SHOPS, route: route });
 
   renderFilters();
   renderCards();

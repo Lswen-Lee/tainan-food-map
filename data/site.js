@@ -49,3 +49,11 @@ window.MEALS = [
 // detour：實際步行距離約是直線的幾倍（2026-12 用步行導航比對店家之間 504 段路，中位數 1.26）
 // metersPerMin：每分鐘走幾公尺，75 等於時速 4.5 公里
 window.ROUTE = { max: 5, detour: 1.3, metersPerMin: 75, maxWait: 60 };
+
+// ---- AI 美食助理（規則見 CLAUDE.md §13）----
+// endpoint：自己的 Cloudflare Worker 網址，例如 "https://food-map-assistant.○○○.workers.dev"。
+// 留空就用關鍵字模式，不會送出任何資料。API 金鑰絕對不能寫在這裡。
+window.ASSISTANT = {
+  endpoint: "",
+  examples: ["下午想吃甜的，100 元以內，不想排隊", "想找可以坐的咖啡廳", "想吃鱔魚意麵", "週日的早餐、午餐和甜點"]
+};
